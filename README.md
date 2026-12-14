@@ -90,6 +90,7 @@ Installs the Chocolatey package manager and deploys a standardized suite of util
 - **System/Hardware:** HWiNFO, WizTree, CCleaner, DDU.
 - **Productivity:** 7-Zip, Notepad++, KeePassXC, Rufus.
 - **Audio/Customization:** Voicemeeter Banana, Winaero Tweaker.
+- **Networking:** Tailscale (Zero-config VPN for secure remote access).
 - **Privacy:** Downloads O&O ShutUp10++ and creates a desktop shortcut for final telemetry review.
 
 > [!TIP]
