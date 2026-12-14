@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    SMB System Deployment & De-bloat Template Script with Automated GPU Handoff
+    Universal System Deployment & De-bloat Template with Automated GPU Handoff
 .DESCRIPTION
     Automates Windows optimization, debloating, privacy hardening, and application installation.
-    Includes an optional automated GPU driver installation workflow using DDU and a post-reboot 
-    Scheduled Task handoff that cleans up after itself and resumes the script.
+    Features zero-prompt GPU hardware detection (NVIDIA, AMD, Intel), automatic driver retrieval 
+    via winget, and a post-reboot Scheduled Task handoff that cleans up after itself.
 .NOTES
     - Must be run as Administrator.
     - Target OS: Windows 10 / 11
@@ -23,7 +23,7 @@ if (!([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 }
 
 Write-Host "========================================================================" -ForegroundColor Cyan
-Write-Host "  SMB SYSTEM DEPLOYMENT & DE-BLOAT TEMPLATE" -ForegroundColor Cyan
+Write-Host "  UNIVERSAL SYSTEM DEPLOYMENT & DE-BLOAT TEMPLATE" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 
 # =================================================================================================
@@ -35,13 +35,13 @@ Write-Host "  [ ] XMP/EXPO memory profile enabled in BIOS." -ForegroundColor Whi
 Write-Host "  [ ] 'Re-Size BAR Support' and 'Above 4G Decoding' enabled in BIOS." -ForegroundColor White
 Write-Host "  [ ] CSM (Compatibility Support Module) disabled in BIOS Boot menu." -ForegroundColor White
 Write-Host "  [ ] GPU installed in the upper PCIe 16x slot with individual power cables." -ForegroundColor White
-Write-Host "  [ ] Smart Access Memory (AMD) or Re-BAR (NVIDIA) enabled in respective software." -ForegroundColor White
+Write-Host "  [ ] Smart Access Memory (AMD) or Re-BAR (NVIDIA/Intel) enabled in respective software." -ForegroundColor White
 Write-Host "  [ ] Display Refresh Rate set to maximum in Advanced Display Settings." -ForegroundColor White
 Write-Host "  [ ] HDR and 'Use HDR' toggled ON in System > Display (if monitor supports it)." -ForegroundColor White
 Write-Host "========================================================================`n" -ForegroundColor Cyan
 
 # =================================================================================================
-# 1.5 GPU DRIVER AUTOMATION PREP (OPTIONAL HANDOFF)
+# 1.5 GPU DRIVER AUTOMATION PREP (ZERO-PROMPT HANDOFF)
 # =================================================================================================
 $wosDir = "C:\Temp\WOS"
 
@@ -49,87 +49,124 @@ if (-not $SkipGPUSetup) {
     $gpuAuto = Read-Host "Do you want to automate GPU driver installation using DDU and a post-reboot handoff? (Y/N)"
     
     if ($gpuAuto -eq 'Y' -or $gpuAuto -eq 'y') {
-        Write-Host "`n[+] Preparing GPU Driver Handoff..." -ForegroundColor Green
+        Write-Host "`n[+] Detecting GPU Hardware..." -ForegroundColor Green
         
-        # 1. Ensure Chocolatey and DDU are installed early so we can launch DDU
-        if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
-            Write-Host "  -> Installing Chocolatey to fetch DDU..." -ForegroundColor Gray
-            Set-ExecutionPolicy Bypass -Scope Process -Force
-            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-            iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
-        }
-        if (-not (Get-Command ddu -ErrorAction SilentlyContinue)) {
-            Write-Host "  -> Installing DDU via Chocolatey..." -ForegroundColor Gray
-            choco install ddu -y --no-progress
-        }
-
-        # 2. Create WOS Staging Directory
-        if (-not (Test-Path "C:\Temp")) { New-Item -Path "C:\Temp" -ItemType Directory -Force | Out-Null }
-        New-Item -Path $wosDir -ItemType Directory -Force | Out-Null
+        # 1. Detect all PCI GPUs via WMI (Handles iGPUs, APUs, and dGPUs)
+        $gpus = Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match "PCI" }
+        $vendors = @()
         
-        # 3. Get Driver Path from User
-        $driverPath = Read-Host "Enter the full path to the downloaded NVIDIA/AMD offline driver installer (e.g., C:\Downloads\driver.exe)"
-        
-        if (-not (Test-Path $driverPath)) {
-            Write-Host "  [-] File not found. Aborting GPU automation. Continuing with basic script..." -ForegroundColor Red
-            Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue
+        if (-not $gpus) {
+            Write-Host "  [-] No dedicated PCI GPU detected. Skipping GPU automation." -ForegroundColor Red
+            $gpuAuto = 'N'
         } else {
-            # 4. Copy Driver to WOS
-            Copy-Item -Path $driverPath -Destination "$wosDir\gpu_driver.exe" -Force
+            foreach ($gpu in $gpus) {
+                if ($gpu.PNPDeviceID -match "VEN_10DE") { $vendors += "NVIDIA" }
+                elseif ($gpu.PNPDeviceID -match "VEN_1002") { $vendors += "AMD" } # Covers both AMD dGPU and APUs
+                elseif ($gpu.PNPDeviceID -match "VEN_8086") { $vendors += "INTEL" } # Covers Intel iGPU and Arc dGPU
+            }
+            $vendors = $vendors | Select-Object -Unique
+            Write-Host "  [+] Detected GPU Vendors: $($vendors -join ', ')" -ForegroundColor Green
+        }
+        
+        if ($vendors.Count -gt 0 -and $gpuAuto -eq 'Y') {
+            Write-Host "`n[+] Preparing Automated GPU Driver Handoff..." -ForegroundColor Green
             
-            # 5. Create the Post-Reboot Handoff Script
-            $postRebootScript = @"
+            # 2. Ensure Chocolatey and DDU are installed early
+            if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
+                Write-Host "  -> Installing Chocolatey to fetch DDU..." -ForegroundColor Gray
+                Set-ExecutionPolicy Bypass -Scope Process -Force
+                [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+                iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+            }
+            if (-not (Get-Command ddu -ErrorAction SilentlyContinue)) {
+                Write-Host "  -> Installing DDU via Chocolatey..." -ForegroundColor Gray
+                choco install ddu -y --no-progress
+            }
+
+            # 3. Create WOS Staging Directory
+            if (-not (Test-Path "C:\Temp")) { New-Item -Path "C:\Temp" -ItemType Directory -Force | Out-Null }
+            New-Item -Path $wosDir -ItemType Directory -Force | Out-Null
+            
+            # 4. Download Latest Drivers directly from Manufacturers via winget
+            foreach ($vendor in $vendors) {
+                Write-Host "  -> Downloading latest official $vendor driver..." -ForegroundColor Gray
+                switch ($vendor) {
+                    "NVIDIA" { winget download --id "Nvidia.GeForceExperience" -e --download-directory "$wosDir" --accept-source-agreements --accept-package-agreements --silent | Out-Null }
+                    "AMD"    { winget download --id "AMD.Software.AdrenalinEdition" -e --download-directory "$wosDir" --accept-source-agreements --accept-package-agreements --silent | Out-Null }
+                    "INTEL"  { winget download --id "Intel.IntelDriverAndSupportAssistant" -e --download-directory "$wosDir" --accept-source-agreements --accept-package-agreements --silent | Out-Null }
+                }
+            }
+            
+            # 5. Locate the downloaded executables
+            $driverFiles = Get-ChildItem -Path $wosDir -Include *.exe, *.msi -Recurse
+            
+            if (-not $driverFiles) {
+                Write-Host "  [-] Failed to download drivers via winget. Aborting GPU automation." -ForegroundColor Red
+                Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue
+                $gpuAuto = 'N'
+            } else {
+                Write-Host "  [+] Drivers downloaded successfully." -ForegroundColor Green
+                
+                # 6. Create the Post-Reboot Handoff Script
+                $postRebootScript = @"
 # --- WOS Post-Reboot GPU Install & Cleanup Script ---
-`$driver = "C:\Temp\WOS\gpu_driver.exe"
+`$wosDir = "C:\Temp\WOS"
 `$log = "C:\Temp\gpu_install_log.txt"
 
-# Determine silent arguments based on filename
-`$args = "/S /s /quiet"
-if (`$driver -match "nvidia|geforce") { `$args = "/s /noreboot" }
-elseif (`$driver -match "amd|radeon") { `$args = "/S" }
+"Starting driver installs at $(Get-Date)" | Out-File `$log
+`$drivers = Get-ChildItem -Path `$wosDir -Include *.exe, *.msi -Recurse
 
-"Starting driver install at $(Get-Date)" | Out-File `$log
-Start-Process -FilePath `$driver -ArgumentList `$args -Wait -PassThru | Out-File `$log -Append
-"Install finished at $(Get-Date)" | Out-File `$log -Append
+foreach (`$driver in `$drivers) {
+    # Determine silent arguments based on vendor/file name
+    if (`$driver.Name -match "nvidia|geforce|rtx") { `$args = "/s /noreboot" }
+    elseif (`$driver.Name -match "amd|radeon|adrenalin") { `$args = "/S" }
+    elseif (`$driver.Name -match "intel|dsa") { `$args = "/s /quiet" }
+    else { `$args = "/S /s /quiet" }
+    
+    "Installing: `$(`$driver.Name) with args: `$args" | Out-File `$log -Append
+    Start-Process -FilePath `$driver.FullName -ArgumentList `$args -Wait -PassThru | Out-File `$log -Append
+}
+"Installs finished at $(Get-Date)" | Out-File `$log -Append
 
 # --- CLEANUP: Remove Task, Log, and WOS Directory ---
 Unregister-ScheduledTask -TaskName "WOS_GPU_Install" -Confirm:`$false -ErrorAction SilentlyContinue
 Remove-Item -Path `$log -Force -ErrorAction SilentlyContinue
-Remove-Item -Path "C:\Temp\WOS" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path `$wosDir -Recurse -Force -ErrorAction SilentlyContinue
 
 # --- RESUME: Relaunch main script to finish debloat/apps ---
 Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -SkipGPUSetup" -Verb RunAs
 "@
-            $postRebootScript | Out-File "$wosDir\PostReboot.ps1" -Encoding UTF8
-            
-            # 6. Register Scheduled Task to run on next logon as SYSTEM
-            $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$wosDir\PostReboot.ps1`""
-            $trigger = New-ScheduledTaskTrigger -AtLogOn
-            $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
-            Register-ScheduledTask -TaskName "WOS_GPU_Install" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
-            
-            Write-Host "`n[!] HANDOFF CONFIGURED SUCCESSFULLY." -ForegroundColor Cyan
-            Write-Host "DDU is about to launch. In DDU:" -ForegroundColor Yellow
-            Write-Host "  1. Ensure 'Prevent Windows 10/11 from downloading drivers' is CHECKED." -ForegroundColor Yellow
-            Write-Host "  2. Click 'Clean and restart'." -ForegroundColor Yellow
-            Write-Host "The system will reboot, install the driver silently, clean up the WOS folder, and resume this script.`n" -ForegroundColor Yellow
-            
-            # 7. Launch DDU
-            $dduPath = Get-ChildItem -Path "C:\Program Files", "C:\Program Files (x86)", "C:\ProgramData\chocolatey" -Recurse -Filter "DDU.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
-            if ($dduPath) {
-                Start-Process $dduPath
-            } else {
-                Write-Host "[-] Could not find DDU.exe automatically. Please launch it manually from the Start Menu." -ForegroundColor Red
+                $postRebootScript | Out-File "$wosDir\PostReboot.ps1" -Encoding UTF8
+                
+                # 7. Register Scheduled Task to run on next logon as SYSTEM
+                $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$wosDir\PostReboot.ps1`""
+                $trigger = New-ScheduledTaskTrigger -AtLogOn
+                $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
+                Register-ScheduledTask -TaskName "WOS_GPU_Install" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+                
+                Write-Host "`n[!] HANDOFF CONFIGURED SUCCESSFULLY." -ForegroundColor Cyan
+                Write-Host "DDU is about to launch. In DDU:" -ForegroundColor Yellow
+                Write-Host "  1. Ensure 'Prevent Windows 10/11 from downloading drivers' is CHECKED." -ForegroundColor Yellow
+                Write-Host "  2. Click 'Clean and restart'." -ForegroundColor Yellow
+                Write-Host "The system will reboot, install the drivers silently, clean up the WOS folder, and resume this script.`n" -ForegroundColor Yellow
+                
+                # 8. Launch DDU
+                $dduPath = Get-ChildItem -Path "C:\Program Files", "C:\Program Files (x86)", "C:\ProgramData\chocolatey" -Recurse -Filter "DDU.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+                if ($dduPath) {
+                    Start-Process $dduPath
+                } else {
+                    Write-Host "[-] Could not find DDU.exe automatically. Please launch it manually from the Start Menu." -ForegroundColor Red
+                }
+                
+                # Exit main script, DDU will handle the reboot
+                Write-Host "`nMain script pausing. System will reboot via DDU." -ForegroundColor Cyan
+                exit
             }
-            
-            # Exit main script, DDU will handle the reboot
-            Write-Host "`nMain script pausing. System will reboot via DDU." -ForegroundColor Cyan
-            exit
         }
-    } else {
-        # If No, ensure WOS is cleaned up just in case it was left over from a previous aborted run
-        if (Test-Path $wosDir) { Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue }
     }
+    
+    # If No or Unknown GPU, ensure WOS is cleaned up just in case
+    if (Test-Path $wosDir) { Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue }
 } else {
     Write-Host "`n[+] Resuming script post-reboot (GPU Setup Skipped)..." -ForegroundColor Green
 }
@@ -267,30 +304,13 @@ Stop-Service -Name TrkWks -Force -ErrorAction SilentlyContinue
 Disable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -NoRestart -ErrorAction SilentlyContinue
 
 # =================================================================================================
-# 6. SYSTEM MAINTENANCE & HEALTH
-# =================================================================================================
-Write-Host "`n[+] Running System Maintenance (Disk Cleanup, Optimize, SFC, DISM)..." -ForegroundColor Green
-
-Start-Process cleanmgr -ArgumentList "/autoclean" -Wait -WindowStyle Hidden
-Optimize-Volume -DriveLetter C -ReTrim -Verbose -ErrorAction SilentlyContinue
-
-Write-Host "  -> Running SFC /scannow..." -ForegroundColor Gray
-sfc.exe /scannow | Out-Host
-
-Write-Host "  -> Running DISM RestoreHealth..." -ForegroundColor Gray
-dism.exe /Online /Cleanup-Image /RestoreHealth | Out-Host
-
-Write-Host "  -> Running DISM StartComponentCleanup /ResetBase..." -ForegroundColor Gray
-dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase | Out-Host
-
-# =================================================================================================
-# 7. POWER PLAN
+# 6. POWER PLAN
 # =================================================================================================
 Write-Host "`n[+] Setting Power Plan to High Performance..." -ForegroundColor Green
 powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
 
 # =================================================================================================
-# 8. APPLICATION INSTALLATION (CHOCOLATEY)
+# 7. APPLICATION INSTALLATION (CHOCOLATEY)
 # =================================================================================================
 Write-Host "`n[+] Installing Chocolatey Package Manager..." -ForegroundColor Green
 if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
@@ -299,7 +319,7 @@ if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
     iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
 }
 
-Write-Host "`n[+] Installing Standard SMB Applications via Chocolatey..." -ForegroundColor Green
+Write-Host "`n[+] Installing Standard Applications via Chocolatey..." -ForegroundColor Green
 $apps = @(
     "chocolateygui",       # Chocolatey GUI (Graphical interface for managing packages)
     "hwinfo",              # HWiNFO (Comprehensive system information and hardware monitoring)
@@ -348,7 +368,25 @@ Write-Host "`n[+] Launching Ninite Updater (if configured)..." -ForegroundColor 
 Start-Process "https://ninite.com/updater/e11ef3d747f26f4737433e14021bfaa8703ee051/"
 
 Write-Host "`n[!] REMINDER: Manually download and install the following if needed:" -ForegroundColor Yellow
-Write-Host "  - Intel WiFi/BT Drivers (if applicable)" -ForegroundColor White
+Write-Host "  - Specific Network/WiFi/BT Drivers (if not natively supported by Windows)" -ForegroundColor White
+
+# =================================================================================================
+# 8. SYSTEM MAINTENANCE & HEALTH (Moved to End)
+# =================================================================================================
+Write-Host "`n[+] Running System Maintenance (Disk Cleanup, Optimize, SFC, DISM)..." -ForegroundColor Green
+Write-Host "    Note: This section may take several minutes to complete." -ForegroundColor Gray
+
+Start-Process cleanmgr -ArgumentList "/autoclean" -Wait -WindowStyle Hidden
+Optimize-Volume -DriveLetter C -ReTrim -Verbose -ErrorAction SilentlyContinue
+
+Write-Host "  -> Running SFC /scannow..." -ForegroundColor Gray
+sfc.exe /scannow | Out-Host
+
+Write-Host "  -> Running DISM RestoreHealth..." -ForegroundColor Gray
+dism.exe /Online /Cleanup-Image /RestoreHealth | Out-Host
+
+Write-Host "  -> Running DISM StartComponentCleanup /ResetBase..." -ForegroundColor Gray
+dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase | Out-Host
 
 # =================================================================================================
 # 9. FINAL CLEANUP & COMPLETION
