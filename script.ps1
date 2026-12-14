@@ -1,9 +1,10 @@
 <#
 .SYNOPSIS
-    SMB System Deployment & De-bloat Template Script
+    SMB System Deployment & De-bloat Template Script (Updated for Windows 11 Privacy Best Practices)
 .DESCRIPTION
-    Automates Windows optimization, debloating, service disabling, and application installation 
-    for standardized SMB customer deployments.
+    Automates Windows optimization, debloating, privacy hardening, and application installation 
+    for standardized SMB customer deployments. Aligns with modern Windows 11 privacy best practices 
+    (e.g., avoiding aggressive service disabling that breaks OS functionality).
 .NOTES
     - Must be run as Administrator.
     - Review all sections before execution, especially the commented-out DiskPart section.
@@ -36,7 +37,7 @@ Write-Host "  [ ] GPU drivers updated using DDU and manufacturer website." -Fore
 Write-Host "  [ ] Smart Access Memory (AMD) or Re-BAR (NVIDIA) enabled in respective software." -ForegroundColor White
 Write-Host "  [ ] Display Refresh Rate set to maximum in Advanced Display Settings." -ForegroundColor White
 Write-Host "  [ ] HDR and 'Use HDR' toggled ON in System > Display (if monitor supports it)." -ForegroundColor White
-Write-Host "  [ ] O&O ShutUp10++ reviewed and 'Apply all recommended settings' executed." -ForegroundColor White
+Write-Host "  [ ] O&O ShutUp10++ reviewed and 'Recommended' settings applied (script installs this)." -ForegroundColor White
 Write-Host "========================================================================`n" -ForegroundColor Cyan
 
 $continue = Read-Host "Have you completed/verified the manual steps above? (Y/N)"
@@ -81,30 +82,26 @@ try {
 }
 
 # =================================================================================================
-# 4. REGISTRY OPTIMIZATIONS
+# 4. REGISTRY OPTIMIZATIONS (Privacy & Tech2Geek Best Practices)
 # =================================================================================================
-Write-Host "`n[+] Applying Registry Optimizations..." -ForegroundColor Green
+Write-Host "`n[+] Applying Registry Optimizations (Privacy, Gaming, Explorer)..." -ForegroundColor Green
 
-# Enable Game Mode
+# --- Gaming & Graphics ---
 New-Item -Path "HKCU:\Software\Microsoft\GameBar" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Microsoft\GameBar" -Name "AutoGameModeEnabled" -Value 1 -Type DWORD -Force
 
-# Hardware-Accelerated GPU Scheduling
 New-Item -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Force | Out-Null
-Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -Value 2 -Type DWORD -Force
+Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name "HwSchMode" -Value 2 -Type DWORD -Force # Hardware-Accelerated GPU Scheduling
 
-# Disable Enhance Pointer Precision (Mouse)
+# --- Mouse Settings ---
 Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseSpeed" -Value "0" -Force
 Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold1" -Value "0" -Force
 Set-ItemProperty -Path "HKCU:\Control Panel\Mouse" -Name "MouseThreshold2" -Value "0" -Force
 
-# Disable Memory Integrity (Core Isolation)
+# --- Memory Integrity (Core Isolation) ---
 reg.exe add "HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /t "REG_DWORD" /v "Enabled" /d "00000000" /f | Out-Null
 
-# Enable Legacy Right-Click Menu (Windows 11)
-reg.exe add "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" /f /ve | Out-Null
-
-# File Explorer Optimizations
+# --- File Explorer Optimizations ---
 $explorerPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
 Set-ItemProperty -Path $explorerPath -Name "UseCompactMode" -Value 1 -Force
 Set-ItemProperty -Path $explorerPath -Name "Hidden" -Value 1 -Force
@@ -112,64 +109,75 @@ Set-ItemProperty -Path $explorerPath -Name "ShowFullPath" -Value 1 -Force
 Set-ItemProperty -Path $explorerPath -Name "HideFileExt" -Value 0 -Force
 Set-ItemProperty -Path $explorerPath -Name "ShowSyncProviderNotifications" -Value 0 -Force
 
-# Desktop Icon Settings (This PC, Control Panel, User Files)
+# --- Desktop Icon Settings ---
 $desktopIcons = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"
 New-Item -Path $desktopIcons -Force | Out-Null
 Set-ItemProperty -Path $desktopIcons -Name "{20D04FE0-3AEA-1069-A2D8-08002B30309D}" -Value 0 -Force # This PC
 Set-ItemProperty -Path $desktopIcons -Name "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}" -Value 0 -Force # Control Panel
 Set-ItemProperty -Path $desktopIcons -Name "{59031a47-3f72-44a7-89c5-5595fe6b30ee}" -Value 0 -Force # User Files
 
-# Disable Sticky Keys interference
+# --- Disable Sticky Keys interference ---
 Set-ItemProperty -Path "HKCU:\Control Panel\Accessibility\StickyKeys" -Name "Flags" -Value "506" -Force
 
-# Enable Storage Sense
+# --- Enable Storage Sense ---
 New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" -Name "01" -Value 1 -Type DWORD -Force
 
-# Disable Notifications & Actions
+# --- Disable Notifications & Actions ---
 New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications" -Name "ToastEnabled" -Value 0 -Type DWORD -Force
+
+# --- [NEW] Tech2Geek Privacy Recommendations ---
+# 1. Limit Diagnostic Data to "Required" only (Prevents breaking updates while maximizing privacy)
+New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" -Name "AllowTelemetry" -Value 1 -Type DWORD -Force
+
+# 2. Disable Personalized Offers / Tailored Experiences
+New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" -Force | Out-Null
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" -Name "TailoredExperiencesWithDiagnosticDataEnabled" -Value 0 -Type DWORD -Force
+
+# 3. Disable Advertising ID
+New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" -Force | Out-Null
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo" -Name "Enabled" -Value 0 -Type DWORD -Force
+
+# 4. Disable Online Speech Recognition
+New-Item -Path "HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy" -Force | Out-Null
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy" -Name "HasAccepted" -Value 0 -Type DWORD -Force
+
+# 5. Disable Inking & Typing Personalization
+New-Item -Path "HKCU:\Software\Microsoft\InputPersonalization" -Force | Out-Null
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\InputPersonalization" -Name "RestrictImplicitInkCollection" -Value 1 -Type DWORD -Force
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\InputPersonalization" -Name "RestrictImplicitTextCollection" -Value 1 -Type DWORD -Force
+
+# 6. Disable Activity History
+New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "EnableActivityFeed" -Value 0 -Type DWORD -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "PublishUserActivities" -Value 0 -Type DWORD -Force
+
+# 7. Disable Peer-to-Peer Delivery Optimization (HTTP only, no P2P sharing)
+New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" -Force | Out-Null
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" -Name "DODownloadMode" -Value 0 -Type DWORD -Force
 
 Write-Host "  [+] Registry optimizations applied." -ForegroundColor Green
 
 # =================================================================================================
 # 5. SERVICES & FEATURES
 # =================================================================================================
-Write-Host "`n[+] Disabling Unnecessary Services & Features..." -ForegroundColor Green
+Write-Host "`n[+] Configuring Services & Features..." -ForegroundColor Green
 
-# Disable Telemetry and Tracking Services
-Set-Service -Name DiagTrack -StartupType Disabled
-Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+# NOTE: Per modern Windows 11 privacy best practices (e.g., Tech2Geek), we DO NOT disable 
+# the DiagTrack or dmwappushservice services via script. Doing so can break Windows Update, 
+# Defender, and troubleshooting. The registry tweaks above safely limit the data these services send.
+
+# Disable Distributed Link Tracking Client (Safe to disable, saves minor resources)
 Set-Service -Name TrkWks -StartupType Disabled
 Stop-Service -Name TrkWks -Force -ErrorAction SilentlyContinue
 
-# Disable Virtual Machine Platform
+# Disable Virtual Machine Platform (Unless specifically needed for WSL2/Docker)
 Disable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -NoRestart -ErrorAction SilentlyContinue
 
 # =================================================================================================
-# 6. O&O ShutUp10++ INSTALLATION & CONFIGURATION
-# =================================================================================================
-Write-Host "`n[+] Downloading and preparing O&O ShutUp10++..." -ForegroundColor Green
-$ooDir = "C:\Tools\OOSU10"
-if (!(Test-Path $ooDir)) {
-    New-Item -ItemType Directory -Force -Path $ooDir | Out-Null
-}
-$ooExe = "$ooDir\OOSU10.exe"
-
-try {
-    Invoke-WebRequest -Uri "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe" -OutFile $ooExe -UseBasicParsing
-    Write-Host "  [+] O&O ShutUp10 downloaded successfully to $ooExe" -ForegroundColor Green
-    
-    Write-Host "  [i] Launching O&O ShutUp10++ for technician review..." -ForegroundColor Yellow
-    Write-Host "  [i] PLEASE CLICK 'Apply all recommended settings' (green buttons) in the GUI, then close the app to continue." -ForegroundColor Cyan
-    Start-Process -FilePath $ooExe -Wait
-    Write-Host "  [+] O&O ShutUp10++ configuration completed." -ForegroundColor Green
-} catch {
-    Write-Host "  [-] Failed to download O&O ShutUp10. Please download manually from https://www.oo-software.com/en/shutup10" -ForegroundColor Red
-}
-
-# =================================================================================================
-# 7. SYSTEM MAINTENANCE & HEALTH
+# 6. SYSTEM MAINTENANCE & HEALTH
 # =================================================================================================
 Write-Host "`n[+] Running System Maintenance (Disk Cleanup, Optimize, SFC, DISM)..." -ForegroundColor Green
 
@@ -190,13 +198,13 @@ Write-Host "  -> Running DISM StartComponentCleanup /ResetBase..." -ForegroundCo
 dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase | Out-Host
 
 # =================================================================================================
-# 8. POWER PLAN
+# 7. POWER PLAN
 # =================================================================================================
 Write-Host "`n[+] Setting Power Plan to High Performance..." -ForegroundColor Green
 powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
 
 # =================================================================================================
-# 9. APPLICATION INSTALLATION (CHOCOLATEY)
+# 8. APPLICATION INSTALLATION (CHOCOLATEY & O&O ShutUp10++)
 # =================================================================================================
 Write-Host "`n[+] Installing Chocolatey Package Manager..." -ForegroundColor Green
 Set-ExecutionPolicy Bypass -Scope Process -Force
@@ -222,21 +230,49 @@ foreach ($app in $apps) {
     choco install $app -y --no-progress
 }
 
-Write-Host "`n[!] REMINDER: Manually download and install the following if needed:" -ForegroundColor Yellow
-Write-Host "  - NVIDIA/AMD GPU Drivers (if not already done via DDU)" -ForegroundColor White
-Write-Host "  - Intel WiFi/BT Drivers (if applicable)" -ForegroundColor White
+# --- [NEW] Install O&O ShutUp10++ ---
+Write-Host "`n[+] Installing O&O ShutUp10++ for advanced privacy management..." -ForegroundColor Green
+$ooshutupUrl = "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe"
+$ooshutupPath = "$env:TEMP\OOSU10.exe"
+$desktopPath = [Environment]::GetFolderPath("Desktop")
+$shortcutPath = Join-Path $desktopPath "O&O ShutUp10++.lnk"
+
+try {
+    # Download the executable
+    Invoke-WebRequest -Uri $ooshutupUrl -OutFile $ooshutupPath -UseBasicParsing
+    
+    # Create a Desktop Shortcut for the technician to review and apply "Recommended" settings
+    $WshShell = New-Object -ComObject WScript.Shell
+    $Shortcut = $WshShell.CreateShortcut($shortcutPath)
+    $Shortcut.TargetPath = $ooshutupPath
+    $Shortcut.WorkingDirectory = $env:TEMP
+    $Shortcut.Description = "O&O ShutUp10++ (Run as Admin to apply recommended privacy settings)"
+    $Shortcut.Save()
+    
+    Write-Host "  [+] O&O ShutUp10++ downloaded and shortcut created on Desktop." -ForegroundColor Green
+    Write-Host "  [!] TECHNICIAN: Please open the Desktop shortcut, review the 'Recommended' (green) settings, and apply them." -ForegroundColor Yellow
+} catch {
+    Write-Host "  [-] Failed to download O&O ShutUp10++. Please download manually from https://www.oo-software.com/en/shutup10" -ForegroundColor Red
+}
 
 # Ninite Updater (Pre-configured URL from prompt)
 Write-Host "`n[+] Launching Ninite Updater (if configured)..." -ForegroundColor Green
 Start-Process "https://ninite.com/updater/e11ef3d747f26f4737433e14021bfaa8703ee051/"
 
+# Note: Specific GPU/WiFi drivers are best installed manually from vendor sites 
+# to ensure the absolute latest version and correct hardware matching.
+Write-Host "`n[!] REMINDER: Manually download and install the following if needed:" -ForegroundColor Yellow
+Write-Host "  - NVIDIA/AMD GPU Drivers (if not already done via DDU)" -ForegroundColor White
+Write-Host "  - Intel WiFi/BT Drivers (if applicable)" -ForegroundColor White
+
 # =================================================================================================
-# 10. COMPLETION & REBOOT
+# 9. COMPLETION & REBOOT
 # =================================================================================================
 Write-Host "`n========================================================================" -ForegroundColor Cyan
 Write-Host "  DEPLOYMENT SCRIPT COMPLETED SUCCESSFULLY" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
 Write-Host "A system reboot is required to apply all changes (especially DISM, Registry, and Features)." -ForegroundColor Yellow
+Write-Host "Don't forget to open O&O ShutUp10++ from the Desktop and apply recommended settings!" -ForegroundColor Yellow
 
 $reboot = Read-Host "Do you want to reboot the system now? (Y/N)"
 if ($reboot -eq 'Y' -or $reboot -eq 'y') {
