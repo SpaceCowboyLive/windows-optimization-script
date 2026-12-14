@@ -1,15 +1,17 @@
 <#
 .SYNOPSIS
-    SMB System Deployment & De-bloat Template Script (Updated for Windows 11 Privacy Best Practices)
+    SMB System Deployment & De-bloat Template Script with Automated GPU Handoff
 .DESCRIPTION
-    Automates Windows optimization, debloating, privacy hardening, and application installation 
-    for standardized SMB customer deployments. Aligns with modern Windows 11 privacy best practices 
-    (e.g., avoiding aggressive service disabling that breaks OS functionality).
+    Automates Windows optimization, debloating, privacy hardening, and application installation.
+    Includes an optional automated GPU driver installation workflow using DDU and a post-reboot 
+    Scheduled Task handoff that cleans up after itself and resumes the script.
 .NOTES
     - Must be run as Administrator.
-    - Review all sections before execution, especially the commented-out DiskPart section.
     - Target OS: Windows 10 / 11
+.PARAMETER SkipGPUSetup
+    Internal parameter used by the post-reboot handoff to skip the GPU setup phase.
 #>
+param([switch]$SkipGPUSetup)
 
 # =================================================================================================
 # 0. ADMIN CHECK & SETUP
@@ -33,12 +35,104 @@ Write-Host "  [ ] XMP/EXPO memory profile enabled in BIOS." -ForegroundColor Whi
 Write-Host "  [ ] 'Re-Size BAR Support' and 'Above 4G Decoding' enabled in BIOS." -ForegroundColor White
 Write-Host "  [ ] CSM (Compatibility Support Module) disabled in BIOS Boot menu." -ForegroundColor White
 Write-Host "  [ ] GPU installed in the upper PCIe 16x slot with individual power cables." -ForegroundColor White
-Write-Host "  [ ] GPU drivers updated using DDU and manufacturer website." -ForegroundColor White
 Write-Host "  [ ] Smart Access Memory (AMD) or Re-BAR (NVIDIA) enabled in respective software." -ForegroundColor White
 Write-Host "  [ ] Display Refresh Rate set to maximum in Advanced Display Settings." -ForegroundColor White
 Write-Host "  [ ] HDR and 'Use HDR' toggled ON in System > Display (if monitor supports it)." -ForegroundColor White
-Write-Host "  [ ] O&O ShutUp10++ reviewed and 'Recommended' settings applied (script installs this)." -ForegroundColor White
 Write-Host "========================================================================`n" -ForegroundColor Cyan
+
+# =================================================================================================
+# 1.5 GPU DRIVER AUTOMATION PREP (OPTIONAL HANDOFF)
+# =================================================================================================
+$wosDir = "C:\Temp\WOS"
+
+if (-not $SkipGPUSetup) {
+    $gpuAuto = Read-Host "Do you want to automate GPU driver installation using DDU and a post-reboot handoff? (Y/N)"
+    
+    if ($gpuAuto -eq 'Y' -or $gpuAuto -eq 'y') {
+        Write-Host "`n[+] Preparing GPU Driver Handoff..." -ForegroundColor Green
+        
+        # 1. Ensure Chocolatey and DDU are installed early so we can launch DDU
+        if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
+            Write-Host "  -> Installing Chocolatey to fetch DDU..." -ForegroundColor Gray
+            Set-ExecutionPolicy Bypass -Scope Process -Force
+            [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+            iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+        }
+        if (-not (Get-Command ddu -ErrorAction SilentlyContinue)) {
+            Write-Host "  -> Installing DDU via Chocolatey..." -ForegroundColor Gray
+            choco install ddu -y --no-progress
+        }
+
+        # 2. Create WOS Staging Directory
+        if (-not (Test-Path "C:\Temp")) { New-Item -Path "C:\Temp" -ItemType Directory -Force | Out-Null }
+        New-Item -Path $wosDir -ItemType Directory -Force | Out-Null
+        
+        # 3. Get Driver Path from User
+        $driverPath = Read-Host "Enter the full path to the downloaded NVIDIA/AMD offline driver installer (e.g., C:\Downloads\driver.exe)"
+        
+        if (-not (Test-Path $driverPath)) {
+            Write-Host "  [-] File not found. Aborting GPU automation. Continuing with basic script..." -ForegroundColor Red
+            Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            # 4. Copy Driver to WOS
+            Copy-Item -Path $driverPath -Destination "$wosDir\gpu_driver.exe" -Force
+            
+            # 5. Create the Post-Reboot Handoff Script
+            $postRebootScript = @"
+# --- WOS Post-Reboot GPU Install & Cleanup Script ---
+`$driver = "C:\Temp\WOS\gpu_driver.exe"
+`$log = "C:\Temp\gpu_install_log.txt"
+
+# Determine silent arguments based on filename
+`$args = "/S /s /quiet"
+if (`$driver -match "nvidia|geforce") { `$args = "/s /noreboot" }
+elseif (`$driver -match "amd|radeon") { `$args = "/S" }
+
+"Starting driver install at $(Get-Date)" | Out-File `$log
+Start-Process -FilePath `$driver -ArgumentList `$args -Wait -PassThru | Out-File `$log -Append
+"Install finished at $(Get-Date)" | Out-File `$log -Append
+
+# --- CLEANUP: Remove Task, Log, and WOS Directory ---
+Unregister-ScheduledTask -TaskName "WOS_GPU_Install" -Confirm:`$false -ErrorAction SilentlyContinue
+Remove-Item -Path `$log -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "C:\Temp\WOS" -Recurse -Force -ErrorAction SilentlyContinue
+
+# --- RESUME: Relaunch main script to finish debloat/apps ---
+Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -SkipGPUSetup" -Verb RunAs
+"@
+            $postRebootScript | Out-File "$wosDir\PostReboot.ps1" -Encoding UTF8
+            
+            # 6. Register Scheduled Task to run on next logon as SYSTEM
+            $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$wosDir\PostReboot.ps1`""
+            $trigger = New-ScheduledTaskTrigger -AtLogOn
+            $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
+            Register-ScheduledTask -TaskName "WOS_GPU_Install" -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+            
+            Write-Host "`n[!] HANDOFF CONFIGURED SUCCESSFULLY." -ForegroundColor Cyan
+            Write-Host "DDU is about to launch. In DDU:" -ForegroundColor Yellow
+            Write-Host "  1. Ensure 'Prevent Windows 10/11 from downloading drivers' is CHECKED." -ForegroundColor Yellow
+            Write-Host "  2. Click 'Clean and restart'." -ForegroundColor Yellow
+            Write-Host "The system will reboot, install the driver silently, clean up the WOS folder, and resume this script.`n" -ForegroundColor Yellow
+            
+            # 7. Launch DDU
+            $dduPath = Get-ChildItem -Path "C:\Program Files", "C:\Program Files (x86)", "C:\ProgramData\chocolatey" -Recurse -Filter "DDU.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+            if ($dduPath) {
+                Start-Process $dduPath
+            } else {
+                Write-Host "[-] Could not find DDU.exe automatically. Please launch it manually from the Start Menu." -ForegroundColor Red
+            }
+            
+            # Exit main script, DDU will handle the reboot
+            Write-Host "`nMain script pausing. System will reboot via DDU." -ForegroundColor Cyan
+            exit
+        }
+    } else {
+        # If No, ensure WOS is cleaned up just in case it was left over from a previous aborted run
+        if (Test-Path $wosDir) { Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+} else {
+    Write-Host "`n[+] Resuming script post-reboot (GPU Setup Skipped)..." -ForegroundColor Green
+}
 
 $continue = Read-Host "Have you completed/verified the manual steps above? (Y/N)"
 if ($continue -ne 'Y' -and $continue -ne 'y') {
@@ -127,8 +221,8 @@ Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageS
 New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications" -Force | Out-Null
 Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\PushNotifications" -Name "ToastEnabled" -Value 0 -Type DWORD -Force
 
-# --- [NEW] Tech2Geek Privacy Recommendations ---
-# 1. Limit Diagnostic Data to "Required" only (Prevents breaking updates while maximizing privacy)
+# --- Tech2Geek Privacy Recommendations ---
+# 1. Limit Diagnostic Data to "Required" only
 New-Item -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" -Force | Out-Null
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" -Name "AllowTelemetry" -Value 1 -Type DWORD -Force
 
@@ -154,7 +248,7 @@ New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Force | Out-N
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "EnableActivityFeed" -Value 0 -Type DWORD -Force
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" -Name "PublishUserActivities" -Value 0 -Type DWORD -Force
 
-# 7. Disable Peer-to-Peer Delivery Optimization (HTTP only, no P2P sharing)
+# 7. Disable Peer-to-Peer Delivery Optimization
 New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" -Force | Out-Null
 Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" -Name "DODownloadMode" -Value 0 -Type DWORD -Force
 
@@ -165,15 +259,11 @@ Write-Host "  [+] Registry optimizations applied." -ForegroundColor Green
 # =================================================================================================
 Write-Host "`n[+] Configuring Services & Features..." -ForegroundColor Green
 
-# NOTE: Per modern Windows 11 privacy best practices (e.g., Tech2Geek), we DO NOT disable 
-# the DiagTrack or dmwappushservice services via script. Doing so can break Windows Update, 
-# Defender, and troubleshooting. The registry tweaks above safely limit the data these services send.
-
-# Disable Distributed Link Tracking Client (Safe to disable, saves minor resources)
+# Disable Distributed Link Tracking Client
 Set-Service -Name TrkWks -StartupType Disabled
 Stop-Service -Name TrkWks -Force -ErrorAction SilentlyContinue
 
-# Disable Virtual Machine Platform (Unless specifically needed for WSL2/Docker)
+# Disable Virtual Machine Platform
 Disable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -NoRestart -ErrorAction SilentlyContinue
 
 # =================================================================================================
@@ -181,13 +271,9 @@ Disable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -NoRe
 # =================================================================================================
 Write-Host "`n[+] Running System Maintenance (Disk Cleanup, Optimize, SFC, DISM)..." -ForegroundColor Green
 
-# Disk Cleanup (Auto-clean)
 Start-Process cleanmgr -ArgumentList "/autoclean" -Wait -WindowStyle Hidden
-
-# Optimize Drives (ReTrim for SSDs)
 Optimize-Volume -DriveLetter C -ReTrim -Verbose -ErrorAction SilentlyContinue
 
-# System Health Checks
 Write-Host "  -> Running SFC /scannow..." -ForegroundColor Gray
 sfc.exe /scannow | Out-Host
 
@@ -204,25 +290,28 @@ Write-Host "`n[+] Setting Power Plan to High Performance..." -ForegroundColor Gr
 powercfg -setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
 
 # =================================================================================================
-# 8. APPLICATION INSTALLATION (CHOCOLATEY & O&O ShutUp10++)
+# 8. APPLICATION INSTALLATION (CHOCOLATEY)
 # =================================================================================================
 Write-Host "`n[+] Installing Chocolatey Package Manager..." -ForegroundColor Green
-Set-ExecutionPolicy Bypass -Scope Process -Force
-[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
-iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+if (-not (Get-Command choco -ErrorAction SilentlyContinue)) {
+    Set-ExecutionPolicy Bypass -Scope Process -Force
+    [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+    iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+}
 
 Write-Host "`n[+] Installing Standard SMB Applications via Chocolatey..." -ForegroundColor Green
 $apps = @(
-    "chocolateygui",
-    "hwinfo",
-    "wintree",
-    "voicemeeter",       # Voicemeeter Banana
-    "winaero-tweaker",
-    "7zip",
-    "notepadplusplus",
-    "ccleaner",
-    "keepassxc",
-    "rufus"
+    "chocolateygui",       # Chocolatey GUI (Graphical interface for managing packages)
+    "hwinfo",              # HWiNFO (Comprehensive system information and hardware monitoring)
+    "wintree",             # WizTree (Lightning-fast disk space analyzer)
+    "voicemeeter",         # Voicemeeter Banana (Virtual audio mixer and routing)
+    "winaero-tweaker",     # Winaero Tweaker (Advanced Windows customization and hidden settings)
+    "7zip",                # 7-Zip (File archiver with a high compression ratio)
+    "notepadplusplus",     # Notepad++ (Advanced, lightweight text and code editor)
+    "ccleaner",            # CCleaner (System optimization and temporary file cleaning tool)
+    "keepassxc",           # KeePassXC (Secure, offline, cross-platform password manager)
+    "rufus",               # Rufus (USB bootable drive creation utility)
+    "ddu"                  # DDU (Display Driver Uninstaller for clean GPU driver removal)
 )
 
 foreach ($app in $apps) {
@@ -230,44 +319,45 @@ foreach ($app in $apps) {
     choco install $app -y --no-progress
 }
 
-# --- [NEW] Install O&O ShutUp10++ ---
+# --- Install O&O ShutUp10++ ---
 Write-Host "`n[+] Installing O&O ShutUp10++ for advanced privacy management..." -ForegroundColor Green
 $ooshutupUrl = "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe"
-$ooshutupPath = "$env:TEMP\OOSU10.exe"
+# Store in WOS if it exists (meaning we are in the post-reboot phase), otherwise standard Temp
+$ooshutupDir = if (Test-Path $wosDir) { $wosDir } else { $env:TEMP }
+$ooshutupPath = Join-Path $ooshutupDir "OOSU10.exe"
 $desktopPath = [Environment]::GetFolderPath("Desktop")
 $shortcutPath = Join-Path $desktopPath "O&O ShutUp10++.lnk"
 
 try {
-    # Download the executable
     Invoke-WebRequest -Uri $ooshutupUrl -OutFile $ooshutupPath -UseBasicParsing
     
-    # Create a Desktop Shortcut for the technician to review and apply "Recommended" settings
     $WshShell = New-Object -ComObject WScript.Shell
     $Shortcut = $WshShell.CreateShortcut($shortcutPath)
     $Shortcut.TargetPath = $ooshutupPath
-    $Shortcut.WorkingDirectory = $env:TEMP
+    $Shortcut.WorkingDirectory = $ooshutupDir
     $Shortcut.Description = "O&O ShutUp10++ (Run as Admin to apply recommended privacy settings)"
     $Shortcut.Save()
     
     Write-Host "  [+] O&O ShutUp10++ downloaded and shortcut created on Desktop." -ForegroundColor Green
-    Write-Host "  [!] TECHNICIAN: Please open the Desktop shortcut, review the 'Recommended' (green) settings, and apply them." -ForegroundColor Yellow
 } catch {
-    Write-Host "  [-] Failed to download O&O ShutUp10++. Please download manually from https://www.oo-software.com/en/shutup10" -ForegroundColor Red
+    Write-Host "  [-] Failed to download O&O ShutUp10++." -ForegroundColor Red
 }
 
-# Ninite Updater (Pre-configured URL from prompt)
+# Ninite Updater
 Write-Host "`n[+] Launching Ninite Updater (if configured)..." -ForegroundColor Green
 Start-Process "https://ninite.com/updater/e11ef3d747f26f4737433e14021bfaa8703ee051/"
 
-# Note: Specific GPU/WiFi drivers are best installed manually from vendor sites 
-# to ensure the absolute latest version and correct hardware matching.
 Write-Host "`n[!] REMINDER: Manually download and install the following if needed:" -ForegroundColor Yellow
-Write-Host "  - NVIDIA/AMD GPU Drivers (if not already done via DDU)" -ForegroundColor White
 Write-Host "  - Intel WiFi/BT Drivers (if applicable)" -ForegroundColor White
 
 # =================================================================================================
-# 9. COMPLETION & REBOOT
+# 9. FINAL CLEANUP & COMPLETION
 # =================================================================================================
+# Final sweep to ensure no WOS files are left behind if the script finishes normally
+if (Test-Path $wosDir) { 
+    Remove-Item -Path $wosDir -Recurse -Force -ErrorAction SilentlyContinue 
+}
+
 Write-Host "`n========================================================================" -ForegroundColor Cyan
 Write-Host "  DEPLOYMENT SCRIPT COMPLETED SUCCESSFULLY" -ForegroundColor Cyan
 Write-Host "========================================================================" -ForegroundColor Cyan
