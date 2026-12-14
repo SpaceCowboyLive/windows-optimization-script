@@ -4,7 +4,7 @@
 ![Windows](https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
-[⬇️ **Download script.ps1**](https://github.com/SpaceCowboyLive/windows-optimization-script/blob/main/script.ps1)
+[⬇️ **Download script.ps1**](https://raw.githubusercontent.com/SpaceCowboyLive/windows-optimization-script/refs/heads/main/script.ps1)
 
 A comprehensive, modular PowerShell script designed to automate the de-bloating, optimization, and templating of a fresh Windows 10/11 installation. It applies modern privacy best practices, removes unnecessary telemetry, optimizes system settings for performance/gaming, and installs a standardized suite of essential utilities.
 
@@ -18,7 +18,7 @@ A comprehensive, modular PowerShell script designed to automate the de-bloating,
   - [4. Registry & Privacy](#4-registry-optimizations--privacy)
   - [5. Services & Features](#5-services--features-configuration)
   - [6. Power Plan](#6-power-plan-configuration)
-  - [7. App Installation](#7-application-installation)
+  - [7. App Installation & Auto-Updates](#7-application-installation--auto-updates)
   - [8. System Maintenance](#8-system-maintenance--health)
   - [9. GPU Driver Handoff](#9-automated-gpu-driver-handoff)
 - [Modularity & Contributing](#-modularity--contributing)
@@ -27,13 +27,13 @@ A comprehensive, modular PowerShell script designed to automate the de-bloating,
 
 ## ⚡ Quick Start
 
-1. **[Download the script](https://github.com/SpaceCowboyLive/windows-optimization-script/script.ps1)** (`script.ps1`).
+1. **[Download the script](https://raw.githubusercontent.com/SpaceCowboyLive/windows-optimization-script/refs/heads/main/script.ps1)** (`script.ps1`).
 2. Right-click the Windows Start Button and select **Terminal (Admin)** or **PowerShell (Admin)**.
 3. Navigate to the directory where you saved the script and execute:
-   ```powershell
+```powershell
    Set-ExecutionPolicy Bypass -Scope Process -Force
    .\script.ps1
-   ```
+```
 4. Follow the on-screen prompts and verify the manual BIOS/Hardware checklist.
 
 ---
@@ -85,12 +85,15 @@ Safely disables unnecessary Windows components without breaking core OS function
 ### 6. Power Plan Configuration
 - Forces the Windows Power Plan to **High Performance** to prevent CPU core parking and aggressive sleep states.
 
-### 7. Application Installation
+### 7. Application Installation & Auto-Updates
 Installs the Chocolatey package manager and deploys a standardized suite of utilities:
 - **System/Hardware:** HWiNFO, WizTree, CCleaner, DDU.
 - **Productivity:** 7-Zip, Notepad++, KeePassXC, Rufus.
 - **Audio/Customization:** Voicemeeter Banana, Winaero Tweaker.
 - **Privacy:** Downloads O&O ShutUp10++ and creates a desktop shortcut for final telemetry review.
+
+> [!TIP]
+> **Automatic Updates:** The script configures Chocolatey to automatically run `choco upgrade all -y` via a background Scheduled Task every time the system boots/logs on, ensuring all installed tools remain up-to-date without manual intervention.
 
 ### 8. System Maintenance & Health
 > [!IMPORTANT]
