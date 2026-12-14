@@ -4,7 +4,7 @@
 ![Windows](https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
-[⬇️ **Download script.ps1**](https://github.com/SpaceCowboyLive/windows-optimization-script/script.ps1)
+[⬇️ **Download script.ps1**](https://github.com/SpaceCowboyLive/windows-optimization-script/blob/main/script.ps1)
 
 A comprehensive, modular PowerShell script designed to automate the de-bloating, optimization, and templating of a fresh Windows 10/11 installation. It applies modern privacy best practices, removes unnecessary telemetry, optimizes system settings for performance/gaming, and installs a standardized suite of essential utilities.
 
