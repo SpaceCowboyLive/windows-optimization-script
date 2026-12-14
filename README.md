@@ -4,6 +4,8 @@
 ![Windows](https://img.shields.io/badge/Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green?style=for-the-badge)
 
+[⬇️ **Download script.ps1**](https://github.com/SpaceCowboyLive/windows-optimization-script/script.ps1)
+
 A comprehensive, modular PowerShell script designed to automate the de-bloating, optimization, and templating of a fresh Windows 10/11 installation. It applies modern privacy best practices, removes unnecessary telemetry, optimizes system settings for performance/gaming, and installs a standardized suite of essential utilities.
 
 ## 📑 Table of Contents
@@ -25,13 +27,13 @@ A comprehensive, modular PowerShell script designed to automate the de-bloating,
 
 ## ⚡ Quick Start
 
-1. Download the `Deploy_Template.ps1` script.
+1. **[Download the script](https://github.com/SpaceCowboyLive/windows-optimization-script/script.ps1)** (`script.ps1`).
 2. Right-click the Windows Start Button and select **Terminal (Admin)** or **PowerShell (Admin)**.
-3. Navigate to the script directory and execute:
-```powershell
+3. Navigate to the directory where you saved the script and execute:
+   ```powershell
    Set-ExecutionPolicy Bypass -Scope Process -Force
-   .\Deploy_Template.ps1
-```
+   .\script.ps1
+   ```
 4. Follow the on-screen prompts and verify the manual BIOS/Hardware checklist.
 
 ---
