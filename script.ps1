@@ -331,7 +331,8 @@ $apps = @(
     "ccleaner",            # CCleaner (System optimization and temporary file cleaning tool)
     "keepassxc",           # KeePassXC (Secure, offline, cross-platform password manager)
     "rufus",               # Rufus (USB bootable drive creation utility)
-    "ddu"                  # DDU (Display Driver Uninstaller for clean GPU driver removal)
+    "ddu",                 # DDU (Display Driver Uninstaller for clean GPU driver removal)
+    "tailscale"            # Tailscale (Zero-config VPN for secure remote access)
 )
 
 foreach ($app in $apps) {
