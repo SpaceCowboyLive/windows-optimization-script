@@ -339,6 +339,15 @@ foreach ($app in $apps) {
     choco install $app -y --no-progress
 }
 
+# --- Configure Chocolatey Auto-Updates ---
+Write-Host "`n[+] Configuring Chocolatey for Automatic Updates on Reboot/Logon..." -ForegroundColor Green
+choco feature enable -n=allowGlobalConfirmation | Out-Null
+$chocoAction = New-ScheduledTaskAction -Execute "choco.exe" -Argument "upgrade all -y"
+$chocoTrigger = New-ScheduledTaskTrigger -AtLogOn
+$chocoPrincipal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
+Register-ScheduledTask -TaskName "Chocolatey_AutoUpdate" -Action $chocoAction -Trigger $chocoTrigger -Principal $chocoPrincipal -Description "Automatically updates all Chocolatey packages on user logon" -Force | Out-Null
+Write-Host "  [+] Chocolatey auto-update scheduled task created successfully." -ForegroundColor Green
+
 # --- Install O&O ShutUp10++ ---
 Write-Host "`n[+] Installing O&O ShutUp10++ for advanced privacy management..." -ForegroundColor Green
 $ooshutupUrl = "https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe"
@@ -362,10 +371,6 @@ try {
 } catch {
     Write-Host "  [-] Failed to download O&O ShutUp10++." -ForegroundColor Red
 }
-
-# Ninite Updater
-Write-Host "`n[+] Launching Ninite Updater (if configured)..." -ForegroundColor Green
-Start-Process "https://ninite.com/updater/e11ef3d747f26f4737433e14021bfaa8703ee051/"
 
 Write-Host "`n[!] REMINDER: Manually download and install the following if needed:" -ForegroundColor Yellow
 Write-Host "  - Specific Network/WiFi/BT Drivers (if not natively supported by Windows)" -ForegroundColor White
